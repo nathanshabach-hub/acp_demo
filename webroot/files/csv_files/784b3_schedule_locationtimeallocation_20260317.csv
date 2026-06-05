@@ -1,0 +1,28 @@
+Room,"Available (mins)","Required (mins)","Events Scheduled",Status
+"Table Tennis Table 1",1920,240,63,OK
+"Table Tennis Table 2",1920,95,20,OK
+"Table Tennis Doubles Table 1 ",1920,88,11,OK
+"Table Tennis Doubles Table 2",1920,40,6,OK
+"Checkers Board 1",1920,850,110,OK
+"Checkers Board 2",1920,340,38,OK
+"Chess Board 1",1920,840,56,OK
+"Chess Board 2",1920,540,41,OK
+"Master Control",1920,177,13,OK
+"Music Room 1 (Combined)",1920,132,10,OK
+"Music Room 1 (Instrumental)",1920,320,36,OK
+"Platform Room 2",1920,982,97,OK
+"Tambourine Music Room",1920,106,9,OK
+"Volley Ball Court 1",1920,252,15,OK
+"Music Room 1 (Vocal)",1920,372,31,OK
+"Platform Room 1",1920,1010,101,OK
+"Platform Room 3A",1920,184,18,OK
+"Basketball Court 1",1920,168,10,OK
+"Futsal Court 1",1920,147,10,OK
+"Tennis Court 1",1920,190,27,OK
+Preaching,1920,228,19,OK
+"Main Hall (Instrumental)",1920,154,11,OK
+,1920,0,0,OK
+"Academics Room 1B",1920,1000,25,OK
+"Platform Room 3B",1920,219,13,OK
+"Main Hall (Vocal)",1920,117,7,OK
+"Academics Room 1A",1920,1716,71,OK

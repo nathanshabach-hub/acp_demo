@@ -1,0 +1,5 @@
+.vscode/
+logs/
+tmp/
+vendor.tar.gz
+webroot/files/events_submissions/
