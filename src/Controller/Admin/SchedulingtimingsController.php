@@ -25,7 +25,7 @@ private $scheduleWindowWarningShown = false;
             if (!$loggedAdminId && $action != "login" && $action != 'captcha') {
                 $this->redirect(['controller' => 'admins', 'action' => 'login']);
             }
-        }
+		}
 		
 		$this->Conventionseasons = $this->loadModel('Conventionseasons');
 		$this->Conventionseasonevents = $this->loadModel('Conventionseasonevents');
@@ -771,6 +771,19 @@ private $scheduleWindowWarningShown = false;
 			// to get event details
 			$eventD = $this->Events->find()->where(['Events.id' => $event_id_c2])->first();
 			
+			// Later-round placeholders must use this event's mapped room, not a leftover room from the previous event.
+			$condRoomCS = array();
+			$condRoomCS[] = "(Conventionseasonroomevents.conventionseasons_id = '".$conventionSD->id."' AND Conventionseasonroomevents.convention_id = '".$conventionSD->convention_id."' AND Conventionseasonroomevents.season_id = '".$conventionSD->season_id."' AND Conventionseasonroomevents.season_year = '".$conventionSD->season_year."')";
+			$condRoomCS[] = "(Conventionseasonroomevents.event_ids = '".$event_id_c2."' OR 
+							Conventionseasonroomevents.event_ids LIKE '".$event_id_c2.",%' OR 
+							Conventionseasonroomevents.event_ids LIKE '%,".$event_id_c2.",%' OR 
+							Conventionseasonroomevents.event_ids LIKE '%,".$event_id_c2."')";
+			$roomCSEvent = $this->Conventionseasonroomevents->find()->select(['room_id'])->where($condRoomCS)->all();
+			$roomArrCSEvent = array();
+			foreach($roomCSEvent as $roomeventcs)
+			{
+				$roomArrCSEvent[] = $roomeventcs->room_id;
+			}
 			
 			// to get total matches played in first round for this event including byes if any
 			$countTotalMatR1Event = $this->Schedulingtimings->find()->where(['Schedulingtimings.schedule_category' => 2,'Schedulingtimings.conventionseasons_id' => $conventionSD->id,'Schedulingtimings.convention_id' => $conventionSD->convention_id,'Schedulingtimings.season_id' => $conventionSD->season_id,'Schedulingtimings.season_year' => $conventionSD->season_year,'Schedulingtimings.event_id' => $event_id_c2,'Schedulingtimings.round_number' => 1])->count();
@@ -928,196 +941,86 @@ private $scheduleWindowWarningShown = false;
 				$condST[] = "(Schedulingtimings.schedule_category = '2' AND Schedulingtimings.is_bye = '0' AND Schedulingtimings.event_id = '".$event_id."')";
 				$schedulingT = $this->Schedulingtimings->find()->where($condST)->order(["Schedulingtimings.id" => "ASC"])->all();
 				//$this->prx($schedulingT);
-				
-				$cntrDays 		= 1;
-				$resetTime 		= 1;
-				$schDay 		= $first_day;
 				$windowExceeded = false;
-				
-				$schStartDate = $start_date;
-				
-				$totalRoomsForThisEvent = count((array)$roomArrCSEvent);
-				// now firstly choose first room
-				$cntrRoomCSEvent 	= 0;
-				$cntrEVSCH 			= 0;
-				
-				foreach($schedulingT as $schdata)
-				{
-					if($totalRoomsForThisEvent == 1)
-					{
-						$roomID = $roomArrCSEvent[0];
-					}
-					else
-					{
-						$roomID = $roomArrCSEvent[$cntrRoomCSEvent];
-					}
-					
-					/* HERE WE NEED TO CHECK IF THIS ROOM ALREADY HAVING AN EVENT
-					THEN WE NEED TO CHANGE START/FINISH TIMINGS ON THAT BASIS
-					*/
-					$condRAvail = array();
-					$condRAvail[] = "(Schedulingtimings.conventionseasons_id = '".$conventionSD->id."' AND Schedulingtimings.convention_id = '".$conventionSD->convention_id."' AND Schedulingtimings.room_id = '".$roomID."' AND Schedulingtimings.start_time IS NOT NULL AND Schedulingtimings.finish_time IS NOT NULL)";
-					
-					//$condRAvail[] = "()";
-					//$this->pr($condRAvail);
-					$checkRoomAvailability = $this->Schedulingtimings->find()->where($condRAvail)->order(["Schedulingtimings.sch_date_time" => "DESC","Schedulingtimings.id" => "DESC"])->first();
-					
-					
-					if($checkRoomAvailability)
-					{
-						//$this->prx($checkRoomAvailability);
-						/* echo $checkRoomAvailability->id;echo '<br>';
-						echo $start_date;echo '<br>';
-						echo $schdata->id;echo '<br>'; */
-						$room_finish_time 	= date("H:i:s",strtotime($checkRoomAvailability->finish_time));
-						
-						$start_time 	= date("H:i:s", strtotime('+0 minutes', strtotime($room_finish_time)));
-						$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($start_time)));
-						
-						$schStartDate 	= date('Y-m-d', strtotime($checkRoomAvailability->sch_date_time));
-						$schDay 		= $checkRoomAvailability->day;
-						
-						/* echo $schDay;  echo '<br>';
-						echo $normal_finish_time; echo '<br>';
-						echo $start_time; echo '<br>';
-						echo $finish_time; echo '<br>';
-						exit; */
-						
-						// suppose in this case, finish time reach to day end time, then shift to next day
-						if(strtotime($finish_time)>=strtotime($normal_finish_time))
-						{
-							if (!$this->applyNextConventionDay($schDay, $schStartDate, $cntrDays, $schedulingsD)) {
-								$windowExceeded = true;
-								$this->flashConventionWindowExceeded($schedulingsD);
-								break;
-							}
-							
-							$normal_starting_time 	= $this->normalizeWizardTime($schedulingsD->normal_starting_time);
-							$normal_finish_time 	= $this->normalizeWizardTime($schedulingsD->normal_finish_time);
-							
-							$start_time 	= $normal_starting_time;
-							$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($normal_starting_time)));
-						}
-					}
-					else
-					{
-						///////////////////
-						// calculate start time
-						if($resetTime == 1)
-						{
-							if($cntrDays == 1 && $cntrEVSCH == 0)
-							{
-								// check if there is a different time for first day
-								if($starting_different_time_first_day_yes_no == 1)
-								{
-									$normal_starting_time 	= $different_first_day_start_time;
-									$normal_finish_time 	= $different_first_day_end_time;
-								}
-							}
-							
-							$start_time 	= $normal_starting_time;
-							$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($start_time)));
-						}
-						else
-						{
-							$start_time 	= date("H:i:s", strtotime('+0 minutes', strtotime($finish_time)));
-							$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($start_time)));
-						}
-						//exit;
-						
-						/* now check if finish time of this schedule is before day finish time or later */
-						if(strtotime($finish_time)<=strtotime($normal_finish_time))
-						{
-							$resetTime = 0;
-						}	
-						else
-						{
-							// here we need to check if multiple rooms are there for an event, then shift to next room
-							if($cntrRoomCSEvent < $totalRoomsForThisEvent - 1)
-							{
-								// no need to change day, just shift to new room
-								$cntrRoomCSEvent++;
-							}
-							else
-							{
-								// all rooms exhausted, reset room counter and advance to next day
-								$cntrRoomCSEvent = 0;
-								if (!$this->applyNextConventionDay($schDay, $schStartDate, $cntrDays, $schedulingsD)) {
-									$windowExceeded = true;
-									$this->flashConventionWindowExceeded($schedulingsD);
-									break;
-								}
-							}
-							
-							$normal_starting_time 	= $this->normalizeWizardTime($schedulingsD->normal_starting_time);
-							$normal_finish_time 	= $this->normalizeWizardTime($schedulingsD->normal_finish_time);
-							
-							$start_time 	= $normal_starting_time;
-							$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($normal_starting_time)));
-						}
-						///////////////////
-					}
-					
-					
-					
-					
-					/* Validate slot against all break periods (lunch, judging, sports) with loop to prevent blind jumps */
-					$validSlot = $this->findValidSlot($start_time, $finish_time, $schDay, $schStartDate, $cntrDays, $normal_starting_time, $normal_finish_time, $eventSetupRoundJudTime, $schedulingsD, $lunch_time_start, $lunch_time_end, $roomID, (int)$event_id);
-					if (!empty($validSlot['window_exhausted'])) {
-						$windowExceeded = true;
-						$this->flashConventionWindowExceeded($schedulingsD);
+
+				$eventBandsC2 = $this->buildConventionBands($schedulingsD);
+				$pendingRows = [];
+				foreach ($schedulingT as $schdata) {
+					$pendingRows[] = $schdata;
+				}
+
+				$slotGuard = 0;
+				foreach ($eventBandsC2 as $eventBandC2) {
+					if (count($pendingRows) === 0) {
 						break;
 					}
-					$start_time = $validSlot['start_time'];
-					$finish_time = $validSlot['finish_time'];
-					$schDay = $validSlot['schDay'];
-					$schStartDate = $validSlot['schStartDate'];
-					$cntrDays = $validSlot['cntrDays'];
-					$normal_starting_time = $validSlot['normal_starting_time'];
-					$normal_finish_time = $validSlot['normal_finish_time'];
-					
-					
-					
-					
-					/* echo $start_time;echo '<br>';
-					echo $finish_time;echo '<br>';
-					echo $schDay;echo '<br>';
-					echo '<hr>'; */
-					
-					/* here we calculate root, day, start time and end time - ends */
-					
-					
-					
-					$arrPP = [
-					'room_id' 		=> $roomID,
-					'day' 			=> $schDay,
-					'start_time' 	=> $start_time,
-					'finish_time' 	=> $finish_time,
-					
-					'sch_date_time' 	=> $schStartDate.' '.date("H:i:s", strtotime($start_time)),
-					
-					'modified' 		=> date("Y-m-d H:i:s")
-					];
-					
-					//$this->pr($arrPP);
-					//echo '<hr>';
-					
-					// update day, start time and end time
-					$this->Schedulingtimings->updateAll(
-					[
-					'room_id' 		=> $roomID,
-					'day' 			=> $schDay,
-					'start_time' 	=> $start_time,
-					'finish_time' 	=> $finish_time,
-					
-					'sch_date_time' 	=> $schStartDate.' '.date("H:i:s", strtotime($start_time)),
-					
-					'modified' 		=> date("Y-m-d H:i:s")
-					],
-					["id" => $schdata->id]);
-					
-					$cntrEVSCH++;
-					
+
+					$roomCursors = [];
+					foreach ($roomArrCSEvent as $roomID) {
+						$roomCursor = $this->getRoomBandCursorTime($conventionSD, (int)$roomID, $eventBandC2['date'], $eventBandC2['start']);
+						if ($roomCursor !== null && strtotime($roomCursor) < strtotime($eventBandC2['end'])) {
+							$roomCursors[(int)$roomID] = $roomCursor;
+						}
+					}
+
+					while (count($pendingRows) > 0 && count($roomCursors) > 0)
+					{
+						$slotGuard++;
+						if ($slotGuard > 10000) {
+							$this->Flash->warning('Category 2 scheduler stopped early for event '.$eventD->event_id_number.' to avoid an infinite loop while placing matches.');
+							break 2;
+						}
+
+						asort($roomCursors);
+						$roomID = (int)array_key_first($roomCursors);
+						$cursorStart = $roomCursors[$roomID];
+						$cursorFinish = date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($cursorStart)));
+
+						if (strtotime($cursorFinish) > strtotime($eventBandC2['end'])) {
+							unset($roomCursors[$roomID]);
+							continue;
+						}
+
+						$bandDayNumber = $this->getConventionDayNumber($start_date, $eventBandC2['date']);
+						$validSlot = $this->findValidSlot($cursorStart, $cursorFinish, $eventBandC2['day'], $eventBandC2['date'], $bandDayNumber, $eventBandC2['start'], $eventBandC2['end'], $eventSetupRoundJudTime, $schedulingsD, $lunch_time_start, $lunch_time_end, $roomID, (int)$event_id);
+						if (!empty($validSlot['window_exhausted'])) {
+							$windowExceeded = true;
+							$this->flashConventionWindowExceeded($schedulingsD);
+							break 2;
+						}
+
+						if (!$this->isValidSlotInsideBand($eventBandC2, $validSlot)) {
+							unset($roomCursors[$roomID]);
+							continue;
+						}
+
+						$schdata = array_shift($pendingRows);
+						$slotStartDate = $validSlot['schStartDate'];
+						$slotStartTime = $validSlot['start_time'];
+						$slotFinishTime = $validSlot['finish_time'];
+
+						$this->Schedulingtimings->updateAll(
+						[
+						'room_id' 		=> $roomID,
+						'day' 			=> $eventBandC2['day'],
+						'start_time' 	=> $slotStartTime,
+						'finish_time' 	=> $slotFinishTime,
+						'sch_date_time' 	=> $slotStartDate.' '.date("H:i:s", strtotime($slotStartTime)),
+						'modified' 		=> date("Y-m-d H:i:s")
+						],
+						["id" => $schdata->id]
+						);
+
+						$roomCursors[$roomID] = $slotFinishTime;
+						if (strtotime($roomCursors[$roomID]) >= strtotime($eventBandC2['end'])) {
+							unset($roomCursors[$roomID]);
+						}
+					}
+				}
+
+				if (count($pendingRows) > 0 && !$windowExceeded) {
+					$windowExceeded = true;
+					$this->flashConventionWindowExceeded($schedulingsD);
 				}
 
 				if ($windowExceeded) {
@@ -1564,184 +1467,86 @@ private $scheduleWindowWarningShown = false;
 				$condST[] = "(Schedulingtimings.schedule_category = '3' AND Schedulingtimings.is_bye = '0' AND Schedulingtimings.event_id = '".$event_id."')";
 				$schedulingT = $this->Schedulingtimings->find()->where($condST)->order(["Schedulingtimings.id" => "ASC"])->all();
 				//$this->prx($schedulingT);
-				
-				$cntrDays 		= 1;
-				$resetTime 		= 1;
-				$schDay 		= $first_day;
 				$windowExceeded = false;
-				
-				$schStartDate = $start_date;
-				
-				$totalRoomsForThisEvent = count((array)$roomArrCSEvent);
-				// now firstly choose first room
-				$cntrRoomCSEvent 	= 0;
-				$cntrEVSCH 			= 0;
-				
-				foreach($schedulingT as $schdata)
-				{
-					if($totalRoomsForThisEvent == 1)
-					{
-						$roomID = $roomArrCSEvent[0];
-					}
-					else
-					{
-						$roomID = $roomArrCSEvent[$cntrRoomCSEvent];
-					}
-					
-					/* here we calculate room, day, start time and end time - starts */
-					if($resetTime == 1)
-					{
-						if($cntrDays == 1 && $cntrEVSCH == 0)
-						{
-							// check if there is a different time for first day
-							if($starting_different_time_first_day_yes_no == 1)
-							{
-								$normal_starting_time 	= $different_first_day_start_time;
-								$normal_finish_time 	= $different_first_day_end_time;
-							}
-						}
-						
-						$start_time 	= $normal_starting_time;
-						$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($normal_starting_time)));
-					}
-					else
-					{
-						$start_time 	= date("H:i:s", strtotime('+0 minutes', strtotime($finish_time)));
-						$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($start_time)));
-					}
-					
-					/* now check if finish time of this schedule is before day finish time or later */
-					if(strtotime($finish_time)<=strtotime($normal_finish_time))
-					{
-						$resetTime = 0;
-					}	
-					else
-					{
-						// here we need to check if multiple rooms are there for an event, then shift to next room
-						if($cntrRoomCSEvent < $totalRoomsForThisEvent - 1)
-						{
-							// no need to change day, just shift to new room
-							$cntrRoomCSEvent++;
-						}
-						else
-						{
-							// all rooms exhausted, reset room counter and advance to next day
-							$cntrRoomCSEvent = 0;
-							if (!$this->applyNextConventionDay($schDay, $schStartDate, $cntrDays, $schedulingsD)) {
-								$windowExceeded = true;
-								$this->flashConventionWindowExceeded($schedulingsD);
-								break;
-							}
-						}
-						
-						$normal_starting_time 	= $this->normalizeWizardTime($schedulingsD->normal_starting_time);
-						$normal_finish_time 	= $this->normalizeWizardTime($schedulingsD->normal_finish_time);
-						
-						$start_time 	= $normal_starting_time;
-						$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($normal_starting_time)));
-					}
-					
-					
-					/* HERE WE NEED TO CHECK IF THIS ROOM ALREADY HAVING AN EVENT
-					THEN WE NEED TO CHANGE START/FINISH TIMINGS ON THAT BASIS
-					*/
-					
-					$condRAvail = array();
-					$condRAvail[] = "(Schedulingtimings.conventionseasons_id = '".$conventionSD->id."' AND Schedulingtimings.convention_id = '".$conventionSD->convention_id."')";
-					$condRAvail[] = "(Schedulingtimings.room_id = '".$roomID."')";
-					
-					$condRAvail[] = "(Schedulingtimings.start_time IS NOT NULL AND Schedulingtimings.finish_time IS NOT NULL)";
-					
-					if($eventCTR>0)
-					{
-						$condRAvail[] = "(Schedulingtimings.is_bye = 0)";
-					}
-					
-					//$this->prx($condRAvail);
-					$checkRoomAvailability = $this->Schedulingtimings->find()->where($condRAvail)->order(["Schedulingtimings.sch_date_time" => "DESC","Schedulingtimings.id" => "DESC"])->first();
-					//$this->prx($condRAvail);
-					
-					/* echo '<pre>';print_r($condRAvail);
-					echo '</pre>'; */
-					
-					if($checkRoomAvailability)
-					{	//$this->prx($checkRoomAvailability);
-						$availID = $checkRoomAvailability->id;
-						
-						$room_finish_time 	= date("H:i:s",strtotime($checkRoomAvailability->finish_time));
-						
-						$start_time 	= date("H:i:s", strtotime('+0 minutes', strtotime($room_finish_time)));
-						$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($start_time)));
-						
-						$schStartDate 	= date('Y-m-d', strtotime($checkRoomAvailability->sch_date_time));
-						$schDay 		= $checkRoomAvailability->day;
-						
-						// suppose in this case, finish time reach to day end time, then shift to next day
-						if(strtotime($finish_time)>=strtotime($normal_finish_time))
-						{
-							if (!$this->applyNextConventionDay($schDay, $schStartDate, $cntrDays, $schedulingsD)) {
-								$windowExceeded = true;
-								$this->flashConventionWindowExceeded($schedulingsD);
-								break;
-							}
-							
-							$normal_starting_time 	= $this->normalizeWizardTime($schedulingsD->normal_starting_time);
-							$normal_finish_time 	= $this->normalizeWizardTime($schedulingsD->normal_finish_time);
-							
-							$start_time 	= $normal_starting_time;
-							$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($normal_starting_time)));
-						}
-						
-						if($schDay != $first_day)
-						{
-							$normal_starting_time 	= $this->normalizeWizardTime($schedulingsD->normal_starting_time);
-							$normal_finish_time 	= $this->normalizeWizardTime($schedulingsD->normal_finish_time);
-						}
-						
-						/* echo $schDay.'->'.$start_time.' :: '.$finish_time.'==eventid--'.$event_id.'---availID=====>'.$availID.'-----normal_starting_time==>'.$normal_starting_time.'--normal_finish_time==>'.$normal_finish_time;
-						echo '<br>'; */
-					}
-					
-					
-					
-					
-					/* Validate slot against all break periods (lunch, judging, sports) with loop to prevent blind jumps */
-					$validSlot = $this->findValidSlot($start_time, $finish_time, $schDay, $schStartDate, $cntrDays, $normal_starting_time, $normal_finish_time, $eventSetupRoundJudTime, $schedulingsD, $lunch_time_start, $lunch_time_end, $roomID, (int)$event_id);
-					if (!empty($validSlot['window_exhausted'])) {
-						$windowExceeded = true;
-						$this->flashConventionWindowExceeded($schedulingsD);
+
+				$eventBandsC3 = $this->buildConventionBands($schedulingsD);
+				$pendingRows = [];
+				foreach ($schedulingT as $schdata) {
+					$pendingRows[] = $schdata;
+				}
+
+				$slotGuard = 0;
+				foreach ($eventBandsC3 as $eventBandC3) {
+					if (count($pendingRows) === 0) {
 						break;
 					}
-					$start_time = $validSlot['start_time'];
-					$finish_time = $validSlot['finish_time'];
-					$schDay = $validSlot['schDay'];
-					$schStartDate = $validSlot['schStartDate'];
-					$cntrDays = $validSlot['cntrDays'];
-					$normal_starting_time = $validSlot['normal_starting_time'];
-					$normal_finish_time = $validSlot['normal_finish_time'];
-					
-					
-					
-					
-					// update day, start time and end time
-					$this->Schedulingtimings->updateAll(
-					[
-					'room_id' 		=> $roomID,
-					'day' 			=> $schDay,
-					'start_time' 	=> $start_time,
-					'finish_time' 	=> $finish_time,
-					
-					'sch_date_time' 	=> $schStartDate.' '.date("H:i:s", strtotime($start_time)),
-					
-					'modified' 		=> date("Y-m-d H:i:s")
-					],
-					["id" => $schdata->id]);
-					
-					$cntrEVSCH++;
-					
-					/* echo $schDay.'->'.$start_time.' :: '.$finish_time.'==eventid--'.$event_id.'---availID=====>'.$availID.'-----normal_finish_time==>'.$normal_finish_time;
-					echo '<br>'; */
-					
+
+					$roomCursors = [];
+					foreach ($roomArrCSEvent as $roomID) {
+						$roomCursor = $this->getRoomBandCursorTime($conventionSD, (int)$roomID, $eventBandC3['date'], $eventBandC3['start']);
+						if ($roomCursor !== null && strtotime($roomCursor) < strtotime($eventBandC3['end'])) {
+							$roomCursors[(int)$roomID] = $roomCursor;
+						}
+					}
+
+					while (count($pendingRows) > 0 && count($roomCursors) > 0)
+					{
+						$slotGuard++;
+						if ($slotGuard > 10000) {
+							$this->Flash->warning('Category 3 scheduler stopped early for event '.$eventD->event_id_number.' to avoid an infinite loop while placing matches.');
+							break 2;
+						}
+
+						asort($roomCursors);
+						$roomID = (int)array_key_first($roomCursors);
+						$cursorStart = $roomCursors[$roomID];
+						$cursorFinish = date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($cursorStart)));
+
+						if (strtotime($cursorFinish) > strtotime($eventBandC3['end'])) {
+							unset($roomCursors[$roomID]);
+							continue;
+						}
+
+						$bandDayNumber = $this->getConventionDayNumber($start_date, $eventBandC3['date']);
+						$validSlot = $this->findValidSlot($cursorStart, $cursorFinish, $eventBandC3['day'], $eventBandC3['date'], $bandDayNumber, $eventBandC3['start'], $eventBandC3['end'], $eventSetupRoundJudTime, $schedulingsD, $lunch_time_start, $lunch_time_end, $roomID, (int)$event_id);
+						if (!empty($validSlot['window_exhausted'])) {
+							$windowExceeded = true;
+							$this->flashConventionWindowExceeded($schedulingsD);
+							break 2;
+						}
+
+						if (!$this->isValidSlotInsideBand($eventBandC3, $validSlot)) {
+							unset($roomCursors[$roomID]);
+							continue;
+						}
+
+						$schdata = array_shift($pendingRows);
+						$slotStartDate = $validSlot['schStartDate'];
+						$slotStartTime = $validSlot['start_time'];
+						$slotFinishTime = $validSlot['finish_time'];
+
+						$this->Schedulingtimings->updateAll(
+						[
+						'room_id' 		=> $roomID,
+						'day' 			=> $eventBandC3['day'],
+						'start_time' 	=> $slotStartTime,
+						'finish_time' 	=> $slotFinishTime,
+						'sch_date_time' 	=> $slotStartDate.' '.date("H:i:s", strtotime($slotStartTime)),
+						'modified' 		=> date("Y-m-d H:i:s")
+						],
+						["id" => $schdata->id]
+						);
+
+						$roomCursors[$roomID] = $slotFinishTime;
+						if (strtotime($roomCursors[$roomID]) >= strtotime($eventBandC3['end'])) {
+							unset($roomCursors[$roomID]);
+						}
+					}
+				}
+
+				if (count($pendingRows) > 0 && !$windowExceeded) {
+					$windowExceeded = true;
+					$this->flashConventionWindowExceeded($schedulingsD);
 				}
 
 				if ($windowExceeded) {
@@ -1786,6 +1591,10 @@ private $scheduleWindowWarningShown = false;
 		$schedulingsD = $this->Schedulings->find()->where(["Schedulings.conventionseasons_id" => $conventionSD->id, "Schedulings.convention_id" => $conventionSD->convention_id, "Schedulings.season_id" => $conventionSD->season_id, "Schedulings.season_year" => $conventionSD->season_year])->first();
 		if ($redirect = $this->ensureSchedulingWindowIsValid($schedulingsD, $convention_season_slug)) {
 			return $redirect;
+		}
+		$category4Bands = $this->buildConventionBands($schedulingsD);
+		if (!empty($category4Bands)) {
+			\Cake\Log\Log::debug('Category 4 convention bands mode='.$this->getScheduleBandMode($schedulingsD).', total_bands='.count($category4Bands).', first_band='.$category4Bands[0]['day'].' '.$category4Bands[0]['band'].' '.$category4Bands[0]['start'].'-'.$category4Bands[0]['end'].', last_band='.$category4Bands[count($category4Bands) - 1]['day'].' '.$category4Bands[count($category4Bands) - 1]['band'].' '.$category4Bands[count($category4Bands) - 1]['start'].'-'.$category4Bands[count($category4Bands) - 1]['end']);
 		}
 		$first_day 				= $schedulingsD->first_day;
 		$normal_starting_time 	= $schedulingsD->normal_starting_time;
@@ -1934,9 +1743,10 @@ private $scheduleWindowWarningShown = false;
 			if ($eventTweak4 && $eventTweak4->pinned_room_id) {
 				$roomArrCSEvent = [(int)$eventTweak4->pinned_room_id];
 			}
+			$eventBandsC4 = $this->buildCategory4EventBands($schedulingsD, $eventTweak4);
 			
 			// check if there is rooms assigned for this event
-			if(count((array)$roomArrCSEvent))
+			if(count((array)$roomArrCSEvent) && count($eventBandsC4) > 0)
 			{
 				// now get all scheduling timings except BYE for this convention season
 				$condST = array();
@@ -1944,45 +1754,9 @@ private $scheduleWindowWarningShown = false;
 				$condST[] = "(Schedulingtimings.schedule_category = '4' AND Schedulingtimings.event_id = '".$event_id."')";
 				$schedulingT = $this->Schedulingtimings->find()->where($condST)->order(["Schedulingtimings.id" => "ASC"])->all();
 				//$this->prx($schedulingT);
-				
-				$cntrDays 		= 1;
-				$resetTime 		= 1;
-				$schDay 		= $first_day;
 				$windowExceeded = false;
 				
-				$schStartDate = $start_date;
-				
-				// A: Pinned day — advance schStartDate/schDay to the matching day in window
-				if ($eventTweak4 && !empty($eventTweak4->pinned_day)) {
-					$weekArr4  = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
-					$checkDate4 = new \DateTime($start_date);
-					$convEnd4   = (new \DateTime($start_date))->modify('+' . ($schedulingsD->number_of_days - 1) . ' days');
-					$found4 = false;
-					$dayOff4 = 0;
-					while ($checkDate4 <= $convEnd4) {
-						if ($checkDate4->format('l') === $eventTweak4->pinned_day) {
-							$schStartDate = $checkDate4->format('Y-m-d');
-							$schDay       = $eventTweak4->pinned_day;
-							$cntrDays     = $dayOff4 + 1;
-							$found4 = true;
-							break;
-						}
-						$checkDate4->modify('+1 day');
-						$dayOff4++;
-					}
-				}
-				
-				// C: Pinned start time
-				$effectiveStartingTime4 = $normal_starting_time;
-				if ($eventTweak4 && $eventTweak4->pinned_start_time) {
-					$effectiveStartingTime4 = date('H:i:s', strtotime($eventTweak4->pinned_start_time));
-				}
-				
 				$batchSizeC4 = $this->getCategory4ConcurrentBatchSize($eventD);
-				
-				$totalRoomsForThisEvent = count((array)$roomArrCSEvent);
-				// now firstly choose first room
-				$cntrRoomCSEvent 	= 0;
 				$cntrEVSCH 			= 0;
 
 				$pendingRows = [];
@@ -1990,223 +1764,97 @@ private $scheduleWindowWarningShown = false;
 					$pendingRows[] = $schdata;
 				}
 
+
 				$slotGuard = 0;
-				while (count($pendingRows) > 0)
-				{
-					$slotGuard++;
-					if ($slotGuard > 10000) {
-						$this->Flash->warning('Category 4 scheduler stopped early for event '.$eventD->event_id_number.' to avoid an infinite loop while placing participants.');
+				foreach ($eventBandsC4 as $eventBandC4) {
+					if (count($pendingRows) === 0) {
 						break;
 					}
 
-					if($totalRoomsForThisEvent == 1)
+					$roomCursors = [];
+					foreach ($roomArrCSEvent as $roomID) {
+						$roomCursor = $this->getRoomBandCursorTime($conventionSD, (int)$roomID, $eventBandC4['date'], $eventBandC4['start']);
+						if ($roomCursor !== null && strtotime($roomCursor) < strtotime($eventBandC4['end'])) {
+							$roomCursors[(int)$roomID] = $roomCursor;
+						}
+					}
+
+					while (count($pendingRows) > 0 && count($roomCursors) > 0)
 					{
-						$roomID = $roomArrCSEvent[0];
-					}
-					else
-					{
-						$roomID = $roomArrCSEvent[$cntrRoomCSEvent];
-					}
-					
-					/* HERE WE NEED TO CHECK IF THIS ROOM ALREADY HAVING AN EVENT
-					THEN WE NEED TO CHANGE START/FINISH TIMINGS ON THAT BASIS
-					*/
-					$condRAvail = array();
-					$condRAvail[] = "(Schedulingtimings.conventionseasons_id = '".$conventionSD->id."' AND Schedulingtimings.convention_id = '".$conventionSD->convention_id."' AND Schedulingtimings.room_id = '".$roomID."' AND Schedulingtimings.start_time IS NOT NULL AND Schedulingtimings.finish_time IS NOT NULL)";
-					
-					//$condRAvail[] = "()";
-					//$this->pr($condRAvail);
-					$checkRoomAvailability = $this->Schedulingtimings->find()->where($condRAvail)->order(["Schedulingtimings.sch_date_time" => "DESC","Schedulingtimings.id" => "DESC"])->first();
-					
-					
-					if($checkRoomAvailability)
-					{
-						//$this->pr($checkRoomAvailability);
-						//echo $checkRoomAvailability->id;echo '<br>';
-						//echo $start_date;echo '<br>';
-						//echo $schdata->id;echo '<br>';
-						$room_finish_time 	= date("H:i:s",strtotime($checkRoomAvailability->finish_time));
-						
-						$start_time 	= date("H:i:s", strtotime('+0 minutes', strtotime($room_finish_time)));
-						$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($start_time)));
-						
-						$schStartDate 	= date('Y-m-d', strtotime($checkRoomAvailability->sch_date_time));
-						$schDay 		= $checkRoomAvailability->day;
-						
-						/* echo $schDay;  echo '<br>';
-						echo $normal_finish_time; echo '<br>';
-						echo $start_time; echo '<br>';
-						echo $finish_time; echo '<br>';
-						exit; */
-						
-						// suppose in this case, finish time reach to day end time, then shift to next day
-						if(strtotime($finish_time)>=strtotime($normal_finish_time))
-						{
-							if (!$this->applyNextConventionDay($schDay, $schStartDate, $cntrDays, $schedulingsD)) {
-								$windowExceeded = true;
-								$this->flashConventionWindowExceeded($schedulingsD);
-								break;
-							}
-							
-							$normal_starting_time 	= $this->normalizeWizardTime($schedulingsD->normal_starting_time);
-							$normal_finish_time 	= $this->normalizeWizardTime($schedulingsD->normal_finish_time);
-							
-							$start_time 	= $normal_starting_time;
-							$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($normal_starting_time)));
-						}
-					}
-					else
-					{
-						////////////////////////////
-						// calculate start time
-						if($resetTime == 1)
-						{
-							if($cntrDays == 1 && $cntrEVSCH == 0)
-							{
-								// check if there is a different time for first day
-								if($starting_different_time_first_day_yes_no == 1 && !($eventTweak4 && $eventTweak4->pinned_start_time))
-								{
-									$normal_starting_time 	= $different_first_day_start_time;
-									$normal_finish_time 	= $different_first_day_end_time;
-								}
-							}
-							
-							// C: use pinned start time for the very first slot only
-							$start_time 	= ($cntrEVSCH == 0) ? $effectiveStartingTime4 : $normal_starting_time;
-							$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($start_time)));
-						}
-						else
-						{
-							$start_time 	= date("H:i:s", strtotime('+0 minutes', strtotime($finish_time)));
-							$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($start_time)));
-						}
-						//exit;
-						
-						/* now check if finish time of this schedule is before day finish time or later */
-						if(strtotime($finish_time)<=strtotime($normal_finish_time))
-						{
-							$resetTime = 0;
-						}	
-						else
-						{
-							// here we need to check if multiple rooms are there for an event, then shift to next room
-							if($cntrRoomCSEvent < $totalRoomsForThisEvent - 1)
-							{
-								// no need to change day, just shift to new room
-								$cntrRoomCSEvent++;
-							}
-							else
-							{
-								// all rooms exhausted, reset room counter and advance to next day
-								$cntrRoomCSEvent = 0;
-								if (!$this->applyNextConventionDay($schDay, $schStartDate, $cntrDays, $schedulingsD)) {
-									$windowExceeded = true;
-									$this->flashConventionWindowExceeded($schedulingsD);
-									break;
-								}
-							}
-							
-							$normal_starting_time 	= $this->normalizeWizardTime($schedulingsD->normal_starting_time);
-							$normal_finish_time 	= $this->normalizeWizardTime($schedulingsD->normal_finish_time);
-							
-							$start_time 	= $normal_starting_time;
-							$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($normal_starting_time)));
-						}
-						////////////////////////////
-					}
-					
-					
-					
-					
-					/* Validate slot against all break periods (lunch, judging, sports) with loop to prevent blind jumps */
-					$validSlot = $this->findValidSlot($start_time, $finish_time, $schDay, $schStartDate, $cntrDays, $normal_starting_time, $normal_finish_time, $eventSetupRoundJudTime, $schedulingsD, $lunch_time_start, $lunch_time_end, $roomID, (int)$event_id);
-					if (!empty($validSlot['window_exhausted'])) {
-						$windowExceeded = true;
-						$this->flashConventionWindowExceeded($schedulingsD);
-						break;
-					}
-					$start_time = $validSlot['start_time'];
-					$finish_time = $validSlot['finish_time'];
-					$schDay = $validSlot['schDay'];
-					$schStartDate = $validSlot['schStartDate'];
-					$cntrDays = $validSlot['cntrDays'];
-					$normal_starting_time = $validSlot['normal_starting_time'];
-					$normal_finish_time = $validSlot['normal_finish_time'];
-
-					$slotStartDate = $schStartDate;
-					$slotStartTime = $start_time;
-					$slotFinishTime = $finish_time;
-
-					$assignIds = [];
-					$remainingRows = [];
-					$assignedInThisSlot = 0;
-					foreach ($pendingRows as $pendingRow) {
-						if ($assignedInThisSlot < $batchSizeC4 && !$this->hasUserSchedulingConflict($conventionSD, (int)$pendingRow->user_id, $slotStartDate, $slotStartTime, $slotFinishTime)) {
-							$assignIds[] = $pendingRow->id;
-							$assignedInThisSlot++;
-						} else {
-							$remainingRows[] = $pendingRow;
-						}
-					}
-
-					if (count($assignIds) === 0) {
-						$start_time = date("H:i:s", strtotime('+0 minutes', strtotime($slotFinishTime)));
-						$finish_time = date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($start_time)));
-
-						if (strtotime($finish_time) >= strtotime($normal_finish_time)) {
-							if($cntrRoomCSEvent < $totalRoomsForThisEvent - 1)
-							{
-								$cntrRoomCSEvent++;
-							}
-							else
-							{
-								$cntrRoomCSEvent = 0;
-								if (!$this->applyNextConventionDay($schDay, $schStartDate, $cntrDays, $schedulingsD)) {
-									$windowExceeded = true;
-									$this->flashConventionWindowExceeded($schedulingsD);
-									break;
-								}
-							}
-							$normal_starting_time 	= $this->normalizeWizardTime($schedulingsD->normal_starting_time);
-							$normal_finish_time 	= $this->normalizeWizardTime($schedulingsD->normal_finish_time);
-							$start_time 	= $normal_starting_time;
-							$finish_time 	= date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($normal_starting_time)));
+						$slotGuard++;
+						if ($slotGuard > 10000) {
+							$this->Flash->warning('Category 4 scheduler stopped early for event '.$eventD->event_id_number.' to avoid an infinite loop while placing participants.');
+							break 2;
 						}
 
-						$validSlot = $this->findValidSlot($start_time, $finish_time, $schDay, $schStartDate, $cntrDays, $normal_starting_time, $normal_finish_time, $eventSetupRoundJudTime, $schedulingsD, $lunch_time_start, $lunch_time_end, $roomID, (int)$event_id);
+						asort($roomCursors);
+						$roomID = (int)array_key_first($roomCursors);
+						$cursorStart = $roomCursors[$roomID];
+						$cursorFinish = date("H:i:s", strtotime('+ '.$eventSetupRoundJudTime.' minutes', strtotime($cursorStart)));
+
+						if (strtotime($cursorFinish) > strtotime($eventBandC4['end'])) {
+							unset($roomCursors[$roomID]);
+							continue;
+						}
+
+						$bandDayNumber = $this->getConventionDayNumber($start_date, $eventBandC4['date']);
+						$validSlot = $this->findValidSlot($cursorStart, $cursorFinish, $eventBandC4['day'], $eventBandC4['date'], $bandDayNumber, $eventBandC4['start'], $eventBandC4['end'], $eventSetupRoundJudTime, $schedulingsD, $lunch_time_start, $lunch_time_end, $roomID, (int)$event_id);
 						if (!empty($validSlot['window_exhausted'])) {
 							$windowExceeded = true;
 							$this->flashConventionWindowExceeded($schedulingsD);
-							break;
+							break 2;
 						}
-						$schDay = $validSlot['schDay'];
-						$schStartDate = $validSlot['schStartDate'];
-						$cntrDays = $validSlot['cntrDays'];
-						$normal_starting_time = $validSlot['normal_starting_time'];
-						$normal_finish_time = $validSlot['normal_finish_time'];
-						$start_time = $validSlot['start_time'];
-						$finish_time = $validSlot['finish_time'];
 
-						continue;
+						if (!$this->isValidSlotInsideBand($eventBandC4, $validSlot)) {
+							unset($roomCursors[$roomID]);
+							continue;
+						}
+
+						$slotStartDate = $validSlot['schStartDate'];
+						$slotStartTime = $validSlot['start_time'];
+						$slotFinishTime = $validSlot['finish_time'];
+
+						$assignIds = [];
+						$remainingRows = [];
+						$assignedInThisSlot = 0;
+						foreach ($pendingRows as $pendingRow) {
+							if ($assignedInThisSlot < $batchSizeC4 && !$this->hasUserSchedulingConflict($conventionSD, (int)$pendingRow->user_id, $slotStartDate, $slotStartTime, $slotFinishTime)) {
+								$assignIds[] = $pendingRow->id;
+								$assignedInThisSlot++;
+							} else {
+								$remainingRows[] = $pendingRow;
+							}
+						}
+
+						$roomCursors[$roomID] = $slotFinishTime;
+						if (strtotime($roomCursors[$roomID]) >= strtotime($eventBandC4['end'])) {
+							unset($roomCursors[$roomID]);
+						}
+
+						if (count($assignIds) === 0) {
+							continue;
+						}
+
+						$this->Schedulingtimings->updateAll(
+						[
+						'room_id' 		=> $roomID,
+						'day' 			=> $eventBandC4['day'],
+						'start_time' 	=> $slotStartTime,
+						'finish_time' 	=> $slotFinishTime,
+						'sch_date_time' 	=> $slotStartDate.' '.date("H:i:s", strtotime($slotStartTime)),
+						'modified' 		=> date("Y-m-d H:i:s")
+						],
+						['id IN' => $assignIds]
+						);
+
+						$pendingRows = $remainingRows;
+						$cntrEVSCH += count($assignIds);
 					}
+				}
 
-					$this->Schedulingtimings->updateAll(
-					[
-					'room_id' 		=> $roomArrCSEvent[$cntrRoomCSEvent],
-					'day' 			=> $schDay,
-					'start_time' 	=> $slotStartTime,
-					'finish_time' 	=> $slotFinishTime,
-					'sch_date_time' 	=> $slotStartDate.' '.date("H:i:s", strtotime($slotStartTime)),
-					'modified' 		=> date("Y-m-d H:i:s")
-					],
-					['id IN' => $assignIds]
-					);
-
-					$pendingRows = $remainingRows;
-					$cntrEVSCH += count($assignIds);
-					$resetTime = 0;
-					$finish_time = $slotFinishTime;
-					$start_time = $slotStartTime;
+				if (count($pendingRows) > 0 && !$windowExceeded) {
+					$windowExceeded = true;
+					$this->flashConventionWindowExceeded($schedulingsD);
 				}
 
 				if ($windowExceeded) {
@@ -2607,6 +2255,212 @@ private $scheduleWindowWarningShown = false;
 		$this->Flash->warning('Scheduling reached the configured convention window from '.date('D j M Y', strtotime($startDate)).' to '.date('D j M Y', strtotime($endDate)).'. Some items could not be placed inside the selected Number of Days.');
 		$this->scheduleWindowWarningShown = true;
 		$session->write('Scheduling.windowWarningShown', true);
+	}
+
+	private function getScheduleBandMode($schedulingsD): string
+	{
+		$mode = strtolower((string)($schedulingsD->schedule_band_mode ?? 'single_pass'));
+		if (!in_array($mode, ['single_pass', 'two_pass'], true)) {
+			return 'single_pass';
+		}
+
+		return $mode;
+	}
+
+	private function buildConventionBands($schedulingsD): array
+	{
+		$numberOfDays = max(1, (int)($schedulingsD->number_of_days ?? 1));
+		$mode = $this->getScheduleBandMode($schedulingsD);
+		$baseDate = new \DateTime(date('Y-m-d', strtotime((string)$schedulingsD->start_date)));
+		$normalStart = $this->normalizeWizardTime($schedulingsD->normal_starting_time);
+		$normalEnd = $this->normalizeWizardTime($schedulingsD->normal_finish_time);
+		$lunchStart = $this->normalizeWizardTime($schedulingsD->lunch_time_start);
+		$lunchEnd = $this->normalizeWizardTime($schedulingsD->lunch_time_end);
+		$hasFirstDayOverride = !empty($schedulingsD->starting_different_time_first_day_yes_no);
+		$firstDayStart = $hasFirstDayOverride ? $this->normalizeWizardTime($schedulingsD->different_first_day_start_time) : $normalStart;
+		$firstDayEnd = $hasFirstDayOverride ? $this->normalizeWizardTime($schedulingsD->different_first_day_end_time) : $normalEnd;
+
+		$dates = [];
+		for ($index = 0; $index < $numberOfDays; $index++) {
+			$currentDate = clone $baseDate;
+			if ($index > 0) {
+				$currentDate->modify('+'.$index.' day');
+			}
+
+			$dayStart = $index === 0 ? $firstDayStart : $normalStart;
+			$dayEnd = $index === 0 ? $firstDayEnd : $normalEnd;
+			$dates[] = [
+				'date' => $currentDate->format('Y-m-d'),
+				'day' => $currentDate->format('l'),
+				'day_start' => $dayStart,
+				'day_end' => $dayEnd,
+			];
+		}
+
+		$bands = [];
+		$appendBands = function (array $dateRow) use (&$bands, $lunchStart, $lunchEnd): void {
+			$dayStart = $dateRow['day_start'];
+			$dayEnd = $dateRow['day_end'];
+
+			if ($dayStart === null || $dayEnd === null) {
+				return;
+			}
+
+			if (strtotime((string)$dayStart) < strtotime((string)$lunchStart)) {
+				$morningEnd = strtotime((string)$lunchStart) < strtotime((string)$dayEnd) ? $lunchStart : $dayEnd;
+				if (strtotime((string)$dayStart) < strtotime((string)$morningEnd)) {
+					$bands[] = [
+						'date' => $dateRow['date'],
+						'day' => $dateRow['day'],
+						'band' => 'AM',
+						'start' => $dayStart,
+						'end' => $morningEnd,
+					];
+				}
+			}
+
+			$afternoonStart = strtotime((string)$lunchEnd) > strtotime((string)$dayStart) ? $lunchEnd : $dayStart;
+			if (strtotime((string)$afternoonStart) < strtotime((string)$dayEnd)) {
+				$bands[] = [
+					'date' => $dateRow['date'],
+					'day' => $dateRow['day'],
+					'band' => 'PM',
+					'start' => $afternoonStart,
+					'end' => $dayEnd,
+				];
+			}
+		};
+
+		if ($mode === 'two_pass') {
+			foreach ($dates as $dateRow) {
+				$dayStart = $dateRow['day_start'];
+				$dayEnd = $dateRow['day_end'];
+				$morningEnd = strtotime((string)$lunchStart) < strtotime((string)$dayEnd) ? $lunchStart : $dayEnd;
+				if (strtotime((string)$dayStart) < strtotime((string)$lunchStart) && strtotime((string)$dayStart) < strtotime((string)$morningEnd)) {
+					$bands[] = [
+						'date' => $dateRow['date'],
+						'day' => $dateRow['day'],
+						'band' => 'AM',
+						'start' => $dayStart,
+						'end' => $morningEnd,
+					];
+				}
+			}
+			foreach ($dates as $dateRow) {
+				$dayStart = $dateRow['day_start'];
+				$dayEnd = $dateRow['day_end'];
+				$afternoonStart = strtotime((string)$lunchEnd) > strtotime((string)$dayStart) ? $lunchEnd : $dayStart;
+				if (strtotime((string)$afternoonStart) < strtotime((string)$dayEnd)) {
+					$bands[] = [
+						'date' => $dateRow['date'],
+						'day' => $dateRow['day'],
+						'band' => 'PM',
+						'start' => $afternoonStart,
+						'end' => $dayEnd,
+					];
+				}
+			}
+
+			return $bands;
+		}
+
+		foreach ($dates as $dateRow) {
+			$appendBands($dateRow);
+		}
+
+		return $bands;
+	}
+
+	private function buildCategory4EventBands($schedulingsD, $eventTweak4): array
+	{
+		$bands = $this->buildConventionBands($schedulingsD);
+		if (empty($bands)) {
+			return [];
+		}
+
+		if ($eventTweak4 && !empty($eventTweak4->pinned_day)) {
+			$bands = array_values(array_filter($bands, function (array $band) use ($eventTweak4) {
+				return $band['day'] === $eventTweak4->pinned_day;
+			}));
+		}
+
+		if ($eventTweak4 && !empty($eventTweak4->pinned_start_time)) {
+			$pinnedStart = date('H:i:s', strtotime($eventTweak4->pinned_start_time));
+			$filteredBands = [];
+			$firstStartApplied = false;
+
+			foreach ($bands as $band) {
+				if ($firstStartApplied) {
+					$filteredBands[] = $band;
+					continue;
+				}
+
+				if (strtotime($pinnedStart) >= strtotime($band['end'])) {
+					continue;
+				}
+
+				if (strtotime($pinnedStart) > strtotime($band['start'])) {
+					$band['start'] = $pinnedStart;
+				}
+
+				$filteredBands[] = $band;
+				$firstStartApplied = true;
+			}
+
+			$bands = $filteredBands;
+		}
+
+		return array_values($bands);
+	}
+
+	private function getConventionDayNumber(string $startDate, string $slotDate): int
+	{
+		$start = new \DateTime($startDate);
+		$slot = new \DateTime($slotDate);
+		$diff = $start->diff($slot);
+
+		return ((int)$diff->days) + 1;
+	}
+
+	private function getRoomBandCursorTime($conventionSD, int $roomId, string $slotDate, string $bandStart): ?string
+	{
+		$condRAvail = [];
+		$condRAvail[] = "(Schedulingtimings.conventionseasons_id = '".$conventionSD->id."' AND Schedulingtimings.convention_id = '".$conventionSD->convention_id."' AND Schedulingtimings.season_id = '".$conventionSD->season_id."' AND Schedulingtimings.season_year = '".$conventionSD->season_year."')";
+		$condRAvail[] = "(Schedulingtimings.room_id = '".$roomId."' AND Schedulingtimings.start_time IS NOT NULL AND Schedulingtimings.finish_time IS NOT NULL)";
+		$condRAvail[] = "(DATE(Schedulingtimings.sch_date_time) = '".$slotDate."')";
+		$checkRoomAvailability = $this->Schedulingtimings->find()->where($condRAvail)->order(["Schedulingtimings.finish_time" => "DESC", "Schedulingtimings.id" => "DESC"])->first();
+
+		if (!$checkRoomAvailability) {
+			return $bandStart;
+		}
+
+		$roomFinishTime = date('H:i:s', strtotime($checkRoomAvailability->finish_time));
+		if (strtotime($roomFinishTime) > strtotime($bandStart)) {
+			return $roomFinishTime;
+		}
+
+		return $bandStart;
+	}
+
+	private function isValidSlotInsideBand(array $band, array $validSlot): bool
+	{
+		if (($validSlot['schStartDate'] ?? '') !== $band['date']) {
+			return false;
+		}
+
+		if (($validSlot['schDay'] ?? '') !== $band['day']) {
+			return false;
+		}
+
+		if (strtotime((string)($validSlot['start_time'] ?? '')) < strtotime($band['start'])) {
+			return false;
+		}
+
+		if (strtotime((string)($validSlot['finish_time'] ?? '')) > strtotime($band['end'])) {
+			return false;
+		}
+
+		return true;
 	}
 
 	private function getCategory4ConcurrentBatchSize($eventD): int

@@ -41,10 +41,24 @@ class SchedulingsController extends AppController {
 		
         $this->set('manageConventions', '1');
         $this->set('conventionList', '1');
-		
+
+		if (empty($convention_season_slug)) {
+			$selectedSeasonId = (int)$this->request->getSession()->read('sess_admin_header_season_id');
+			if ($selectedSeasonId > 0) {
+				$selectedSeason = $this->Conventionseasons->find()->where(['Conventionseasons.id' => $selectedSeasonId])->first();
+				if ($selectedSeason && !empty($selectedSeason->slug)) {
+					$convention_season_slug = $selectedSeason->slug;
+				}
+			}
+		}
+
         $this->set('convention_season_slug', $convention_season_slug);
 		
 		$conventionSD = $this->getConventionSeasonBySlug($convention_season_slug);
+		if (!$conventionSD) {
+			$this->Flash->error('Please choose a valid convention season from the header.');
+			return $this->redirect(['controller' => 'conventions', 'action' => 'index']);
+		}
 		//$this->prx($conventionSD);
 		
 		$this->set('conventionSD', $conventionSD);
@@ -782,7 +796,16 @@ class SchedulingsController extends AppController {
 			//echo $userId;exit;
 
 			$resolveConflicts = false;
+			$attempts = 0;
+			$maxAttempts = 200;
 			do {
+				$attempts++;
+				if ($attempts > $maxAttempts) {
+					$this->Flash->error('Scheduling conflict resolver stopped after too many attempts for a user. Please review schedule constraints and zero-duration slots.');
+					break;
+				}
+
+				$madeProgress = false;
 				$userConflictRecords = $this->userConflictRecordsByUserId($convention_season_slug, $userId);
 				
 				if (empty($userConflictRecords))
@@ -805,12 +828,24 @@ class SchedulingsController extends AppController {
 					
 					foreach($userConflictRecord['conflicts'] as $conflict)
 					{
+						$originalStart = $conflict['start_time'];
+						$originalFinish = $conflict['finish_time'];
+						$originalDateTime = $conflict['sch_date_time'];
+
 						$resolveConflict	= $this->nextBookings($convention_season_slug,$conflict, $base_start_time, $base_finish_time, $base_sch_date_time,$recordId);
 
 						$recordId			= $resolveConflict['id'];
 						$start_time			= $resolveConflict['start_time'];
 						$finish_time		= $resolveConflict['finish_time'];
 						$sch_date_time		= $resolveConflict['sch_date_time'];
+
+						if (
+							$start_time !== $originalStart ||
+							$finish_time !== $originalFinish ||
+							$sch_date_time !== $originalDateTime
+						) {
+							$madeProgress = true;
+						}
 
 						/* $sqlExist = "UPDATE schedulingtimings
 							SET start_time = '$start_time', finish_time = '$finish_time', sch_date_time = '$sch_date_time'
@@ -846,7 +881,11 @@ class SchedulingsController extends AppController {
 				}
 
 				$userConflictRecords	= $this->userConflictRecordsByUserId($convention_season_slug, $userId);
-				$resolveConflicts		= !empty($userConflictRecords);
+				$resolveConflicts		= !empty($userConflictRecords) && $madeProgress;
+
+				if (!empty($userConflictRecords) && !$madeProgress) {
+					$this->Flash->error('Some conflicts could not be auto-resolved due to constraints. Please review scheduling windows/tweaks and conflicting entries.');
+				}
 
 			} while ($resolveConflicts);
 
@@ -965,6 +1004,7 @@ class SchedulingsController extends AppController {
 		// to fetch scheduling timings data and send to template
 		$schedulingtimingsD = $this->Schedulingtimings->find()->where(['Schedulingtimings.id' => $sch_auto_id])->contain(['Events','Conventionrooms'])->first();
 		$this->set('schedulingtimingsD', $schedulingtimingsD);
+		$this->set('schedulings', $schedulingtimingsD);
 		
         if ($this->request->is(['post', 'put'])) {
             

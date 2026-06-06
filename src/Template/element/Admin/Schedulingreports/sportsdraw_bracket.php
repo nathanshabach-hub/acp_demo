@@ -4,6 +4,9 @@ $programTitle = isset($conventionSD) ? trim((string)($conventionSD->Conventions[
 $schedCat = isset($schedCat) ? (int)$schedCat : 0;
 $bracketData = isset($bracketData) && is_array($bracketData) ? $bracketData : [];
 $teamNameMap = isset($teamNameMap) && is_array($teamNameMap) ? $teamNameMap : [];
+$roundKeys = array_keys($bracketData);
+sort($roundKeys, SORT_NUMERIC);
+$thirdPlaceAfterRound = count($roundKeys) >= 2 ? (int)$roundKeys[count($roundKeys) - 2] : 0;
 
 // Round label helper
 function getSportRoundLabel($round, $totalRounds) {
@@ -118,6 +121,9 @@ if ($logoPath !== '' && is_file($logoPath)) {
 }
 .sd-round-heading.sd-quarter {
     background: #1e6e4e;
+}
+.sd-round-heading.sd-third {
+    background: #9c6b00;
 }
 .sd-bracket-table {
     width: 100%;
@@ -282,6 +288,35 @@ if ($logoPath !== '' && is_file($logoPath)) {
                             </tbody>
                         </table>
                     </div>
+                    <?php if ($thirdPlaceAfterRound > 0 && (int)$roundNum === $thirdPlaceAfterRound) { ?>
+                        <div class="sd-round">
+                            <div class="sd-round-heading sd-third">3rd Place Playoff</div>
+                            <table class="sd-bracket-table">
+                                <thead>
+                                    <tr>
+                                        <th class="sd-match-num">#</th>
+                                        <th class="sd-team-a"><?php echo $schedCat === 3 ? 'Team / School' : 'Player'; ?></th>
+                                        <th class="sd-vs">vs</th>
+                                        <th class="sd-team-b"><?php echo $schedCat === 3 ? 'Team / School' : 'Player'; ?></th>
+                                        <th class="sd-day">Day</th>
+                                        <th class="sd-time">Time</th>
+                                        <th class="sd-location">Location</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr class="sd-future">
+                                        <td class="sd-match-num">3rd</td>
+                                        <td class="sd-team-a"><?php echo h('Runner-up of Semi Final 1'); ?></td>
+                                        <td class="sd-vs">vs</td>
+                                        <td class="sd-team-b"><?php echo h('Runner-up of Semi Final 2'); ?></td>
+                                        <td class="sd-day"></td>
+                                        <td class="sd-time"></td>
+                                        <td class="sd-location"></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php } ?>
                 <?php } ?>
 
                 <div class="sd-footer"><?php echo h($programTitle); ?> &mdash; <?php echo h($eventName); ?> Draw</div>

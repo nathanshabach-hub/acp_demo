@@ -1383,6 +1383,7 @@ class SchedulingreportsController extends AppController {
 		}
 		$this->set('bracketData', $bracketData);
 		$this->set('schedCat', $schedCat);
+		$this->set('thirdPlaceMatch', $this->buildThirdPlacePlayoffMatch($bracketData, $schedCat));
 
 		// Build name maps
 		$teamNameMap = [];
@@ -1473,6 +1474,7 @@ class SchedulingreportsController extends AppController {
 		}
 		$this->set('bracketData', $bracketData);
 		$this->set('schedCat', $schedCat);
+		$this->set('thirdPlaceMatch', $this->buildThirdPlacePlayoffMatch($bracketData, $schedCat));
 
 		$teamNameMap = [];
 		if ($schedCat === 3) {
@@ -1514,6 +1516,39 @@ class SchedulingreportsController extends AppController {
 			}
 		}
 		$this->set('teamNameMap', $teamNameMap);
+	}
+
+	private function buildThirdPlacePlayoffMatch(array $bracketData, int $schedCat): ?array
+	{
+		if (!in_array($schedCat, [2, 3], true) || count($bracketData) < 2) {
+			return null;
+		}
+
+		$roundNumbers = array_keys($bracketData);
+		sort($roundNumbers, SORT_NUMERIC);
+		$finalRound = (int)end($roundNumbers);
+		$semiRound = $finalRound - 1;
+		if ($semiRound < 1 || empty($bracketData[$semiRound]) || count($bracketData[$semiRound]) < 2) {
+			return null;
+		}
+
+		$semiMatches = array_values($bracketData[$semiRound]);
+		$labels = [];
+		foreach ($semiMatches as $index => $match) {
+			$labels[] = 'Runner-up of Semi Final ' . ($index + 1);
+		}
+
+		return [
+			'insert_after_round' => $semiRound,
+			'round_label' => '3rd Place Playoff',
+			'match_number' => '3rd',
+			'team_a_label' => $labels[0] ?? 'Runner-up ofSemi Final 1',
+			'team_b_label' => $labels[1] ?? 'Runner-up of Semi Final 2',
+			'day' => '',
+			'start_time' => '',
+			'room_name' => '',
+			'is_bye' => 0,
+		];
 	}
 
 
